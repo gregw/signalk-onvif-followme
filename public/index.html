@@ -232,6 +232,7 @@
                                     <select name="mode" aria-label="mode for new zone">
                                         <option value="deadband">Deadband</option>
                                         <option value="paced">Paced</option>
+                                        <option value="velocity">Velocity</option>
                                         <option value="fixed">Fixed</option>
                                     </select>
                                 </td>
@@ -271,8 +272,8 @@
                 <details id="tuningDetails">
                     <summary>Follow defaults</summary>
                     <p class="hint small">
-                        Deadband zones use these unless they set their own in the zone's motion settings. Paced zones
-                        use only Stale after.
+                        Deadband zones use these unless they set their own in the zone's motion settings. Paced and
+                        velocity zones use only Stale after.
                     </p>
                     <form id="tuningForm" class="grid">
                         <label title="Aim where the boat will be this far ahead, from COG and SOG"

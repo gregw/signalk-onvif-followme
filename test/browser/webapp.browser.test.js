@@ -745,6 +745,49 @@ test('two cameras: add, switch, a zone each, motion editor, paced follow, delete
             await call('PUT', '/settings', {followEnabled: false});
         }
 
+        // Velocity: the deadzone shows in degrees and is stored in radians.
+        await row1.locator('select[aria-label=mode]').selectOption('velocity');
+        await page.locator('#zoneMsg', {hasText: 'Saved Harbour'}).waitFor();
+        assert.deepEqual((await state()).zones.find((z) => z.id === z1.id).mode.motion, {type: 'velocity'});
+        const vrow = page.locator(`#zones tr[data-motion-for="${z1.id}"]`);
+        if (!(await vrow.count())) await page.locator(`#zones tr[data-zone="${z1.id}"] button.gear`).click();
+        await vrow.locator('[name=deadzone]').waitFor();
+        assert.equal(await vrow.locator('[name=deadzone]').getAttribute('placeholder'), '0.05');
+        assert.equal(await vrow.locator('[name=leadS]').getAttribute('placeholder'), '1');
+        assert.equal(await vrow.locator('[name=lookaheadS]').count(), 0, 'velocity has no lookahead');
+        await vrow.locator('[name=deadzone]').fill('0.1');
+        await vrow.locator('[name=deadzone]').press('Enter');
+        await page.locator('#zoneMsg', {hasText: 'Saved motion for Harbour'}).waitFor();
+        const vm = (await state()).zones.find((z) => z.id === z1.id).mode.motion;
+        assert.equal(vm.type, 'velocity');
+        assert.ok(Math.abs(vm.deadzone - (0.1 * Math.PI) / 180) < 1e-12, `deadzone ${vm.deadzone} rad`);
+        await page.locator(`#zones tr[data-motion-for="${z1.id}"] [name=deadzone]`).waitFor();
+        assert.equal(await page.locator(`#zones tr[data-motion-for="${z1.id}"] [name=deadzone]`).inputValue(), '0.1');
+        if (SHOT_DIR) await page.screenshot({path: path.join(SHOT_DIR, 'velocity-motion.png'), fullPage: true});
+        await page.setViewportSize({width: 390, height: 844});
+        const vover = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+        assert.ok(vover <= 0, `page overflows by ${vover}px with the velocity row open`);
+        if (SHOT_DIR) await page.screenshot({path: path.join(SHOT_DIR, 'velocity-motion-phone.png'), fullPage: true});
+        await page.setViewportSize({width: 1280, height: 900});
+
+        // Velocity follow on cam: ContinuousMoves with the 3 s timeout, and no AbsoluteMove.
+        await call('PUT', '/settings', {holdS: 0, followEnabled: true});
+        const vtimer = setInterval(() => fresh.boat(-27.404, 153.205), 500);
+        try {
+            await page
+                .locator('#followStatus', {hasText: 'Follow Apartment: following Harbour (follow, velocity)'})
+                .waitFor();
+            const absBefore = adapterFor('h1').calls.filter((c) => c[0] === 'absoluteMove').length;
+            const cont = () => adapterFor('h1').calls.filter((c) => c[0] === 'continuousMove');
+            for (let i = 0; i < 40 && cont().length < 2; i++) await new Promise((r) => setTimeout(r, 100));
+            assert.ok(cont().length >= 2, 'velocity moves');
+            assert.equal(cont().at(-1)[2], 3000, 'timeout');
+            assert.equal(adapterFor('h1').calls.filter((c) => c[0] === 'absoluteMove').length, absBefore);
+        } finally {
+            clearInterval(vtimer);
+            await call('PUT', '/settings', {followEnabled: false});
+        }
+
         // Delete Roof: refused while it has a zone, then done.
         await page.selectOption('#cameraSelect', 'camera2');
         await page.locator('#cameraSummary', {hasText: 'Camera: Roof'}).waitFor();

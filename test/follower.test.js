@@ -10,6 +10,7 @@ const {Follower} = require('../lib/plugin/follower');
 const {fakeCamera} = require('./sim/fake-camera');
 const g = require('../lib/engine/geometry');
 const {wrapPan} = require('../lib/engine/calibration');
+const {measuredCamera} = require('./sim/measured-camera');
 
 const TICK = 1000;
 const near = (a, b, eps, msg) => assert.ok(Math.abs(a - b) <= eps, `${msg}: ${a} vs ${b}`);
@@ -37,7 +38,7 @@ function ring(points) {
     return {type: 'Polygon', coordinates: [[...c, c[0]]]};
 }
 
-async function setup(t, opts = {}) {
+async function setup(t, {wrap = null, ...opts} = {}) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'follow-'));
     t.after(() => fs.rmSync(dir, {recursive: true, force: true}));
     let now = 1_000_000;
@@ -71,7 +72,7 @@ async function setup(t, opts = {}) {
         createAdapter: () => {
             const f = fakeCamera('honest', {clock});
             fakes.push(f.adapter);
-            return f.adapter;
+            return wrap ? wrap(f.adapter) : f.adapter;
         },
         now: clock
     });
@@ -378,4 +379,120 @@ test('a deadband zone takes its own parameters over the global settings', async 
     fix(at(203, 1000));
     await run(3000);
     assert.equal(moves().length, 1, 'held by the zone deadband, not the global one');
+});
+
+/** The wedge zone of setup() switched to velocity, on a camera with the measured ContinuousMove. */
+async function velocitySetup(t, motion = {}, opts = {}) {
+    const ctx = await setup(t, {wrap: (a) => measuredCamera(a), ...opts});
+    const {store} = ctx;
+    const wedge = store.state.zones.find((z) => z.geometry.refName === 'Wedge');
+    await store.putZone(wedge.id, {cameraId: 'c1', mode: {type: 'followme', motion: {type: 'velocity', ...motion}}});
+    await store.putSettings({followEnabled: true, holdS: 0});
+    return ctx;
+}
+
+/** A boat on the arc at `range` m moving `sog` m/s clockwise from bearing b0; returns step(). */
+function arcBoat(fix, range, sog, b0) {
+    let b = b0;
+    const degPerS = (sog / range) * (180 / Math.PI);
+    return {
+        step: () => {
+            b += (degPerS * TICK) / 1000;
+            fix(at(b, range), rad(b + 90), sog);
+        },
+        bearing: () => b
+    };
+}
+
+test('velocity zone, boat slower than the camera can pan: holds and slow moves across the deadzone', async (t) => {
+    const {follower, fix, run, fakes} = await velocitySetup(t);
+    // 2000 m, 1.38 m/s: 0.00069 rad/s, 0.00022 pan units/s (the jackson log's rate), below the
+    // 0.00028 floor. Deadzone 0.05 degrees = 0.00028 units here (180 degrees per unit).
+    const boat = arcBoat(fix, 2000, 1.38, 200);
+    const reasons = [];
+    const errors = [];
+    await run(30000, boat.step); // settle: catch up and zoom from wherever the fake starts
+    for (let i = 0; i < 120; i++) {
+        await run(TICK, boat.step);
+        reasons.push(follower.status().cameras.c1.reason);
+        const st = await fakes[0].getStatus();
+        errors.push(truePtz(at(boat.bearing(), 2000)).x - st.x);
+    }
+    const calls = fakes[0].calls.map((c) => c[0]);
+    assert.ok(!calls.includes('absoluteMove'), 'velocity never sends AbsoluteMove');
+    for (const c of fakes[0].calls.filter((q) => q[0] === 'continuousMove')) assert.equal(c[2], 3000, 'timeout');
+    // Lead 1 s: the aim is 0.00022 ahead of the boat, inside one deadzone.
+    const worst = Math.max(...errors.map(Math.abs));
+    assert.ok(worst < 0.0008, `pan stays within the deadzone band of the boat: worst ${worst}`);
+    const mean = errors.reduce((a, b) => a + b, 0) / errors.length;
+    assert.ok(Math.abs(mean) < 0.0004, `no drift: mean error ${mean}`);
+    assert.ok(reasons.includes('velocity hold') && reasons.includes('velocity catch'), 'holds and moves');
+    // Few long cycles, not a hitch every tick: count hold starts.
+    let cycles = 0;
+    for (let i = 1; i < reasons.length; i++)
+        if (reasons[i] === 'velocity hold' && reasons[i - 1] !== 'velocity hold') cycles++;
+    assert.ok(cycles >= 4 && cycles <= 15, `hold/move cycles in 120 s: ${cycles}`);
+    const moving = reasons.filter((r) => r !== 'velocity hold').length / reasons.length;
+    // At the floor 0.00028 against 0.00022: moving about 79% of the time.
+    near(moving, 0.79, 0.12, 'share of time moving');
+    assert.equal(follower.status().cameras.c1.zone.motion, 'velocity');
+});
+
+test('velocity zone, boat fast enough: tracks continuously; leaving the zone stops the camera', async (t) => {
+    const {follower, fix, run, fakes} = await velocitySetup(t);
+    // 1000 m, 5 m/s: 0.0016 pan units/s.
+    const boat = arcBoat(fix, 1000, 5, 200);
+    await run(30000, boat.step);
+    const before = fakes[0].calls.length;
+    const errors = [];
+    for (let i = 0; i < 30; i++) {
+        await run(TICK, boat.step);
+        assert.equal(follower.status().cameras.c1.reason, 'velocity track');
+        const st = await fakes[0].getStatus();
+        errors.push(Math.abs(truePtz(at(boat.bearing(), 1000)).x - st.x));
+    }
+    // Lead 1 s: the camera runs about 0.0016 ahead of the boat; within 0.003.
+    assert.ok(Math.max(...errors) < 0.003, `on the boat: ${Math.max(...errors)}`);
+    const later = fakes[0].calls.slice(before).map((c) => c[0]);
+    assert.ok(!later.includes('stop'), 'no stops while tracking');
+    assert.equal(later.filter((c) => c === 'continuousMove').length, 30, 'a ContinuousMove every tick');
+    assert.ok(follower.status().cameras.c1.velocity.x > 0);
+
+    // Out of every zone (beyond 2600 m): one Stop, then nothing.
+    fix(at(200, 4000));
+    await run(TICK);
+    assert.equal(fakes[0].calls.at(-1)[0], 'stop');
+    const n = fakes[0].calls.length;
+    await run(3 * TICK);
+    assert.equal(fakes[0].calls.length, n, 'nothing more outside');
+    assert.equal(follower.status().cameras.c1.velocity, null);
+});
+
+test('velocity zone: no camera position stops the camera; switching to paced stops it too', async (t) => {
+    const records = [];
+    const {store, follower, fix, run, fakes} = await velocitySetup(
+        t,
+        {},
+        {trace: {enabled: () => true, write: (r) => records.push(r)}}
+    );
+    const boat = arcBoat(fix, 1000, 5, 200);
+    await run(5000, boat.step);
+    assert.equal(fakes[0].calls.at(-1)[0], 'continuousMove');
+    assert.ok(records.at(-1).velocity && records.at(-1).rate, 'trace has the velocity decision');
+    const real = follower.cameras.status.bind(follower.cameras);
+    follower.cameras.status = async () => {
+        throw new Error('timeout');
+    };
+    await run(TICK, boat.step);
+    assert.equal(follower.status().cameras.c1.reason, 'velocity: no camera position');
+    assert.equal(fakes[0].calls.at(-1)[0], 'stop');
+    follower.cameras.status = real;
+    await run(TICK, boat.step);
+    assert.equal(fakes[0].calls.at(-1)[0], 'continuousMove', 'resumes');
+
+    const wedge = store.state.zones.find((z) => z.geometry.refName === 'Wedge');
+    await store.putZone(wedge.id, {cameraId: 'c1', mode: {type: 'followme', motion: {type: 'paced'}}});
+    await run(TICK, boat.step);
+    const last = fakes[0].calls.slice(-3).map((c) => c[0]);
+    assert.ok(last.includes('stop') && last.at(-1) === 'absoluteMove', `stop, then paced: ${last}`);
 });
