@@ -56,11 +56,16 @@ test('motion probe on the fake camera measures its known rates', async () => {
         assert.ok(x.idleFraction > 0.3, `slow chain ${x.speed} idle ${x.idleFraction}`);
     }
 
+    const curve = r.tests['slow-curve'];
+    for (const x of curve.runs) near(x.rate, x.v, Math.abs(x.v) * 0.05, `slow curve ${x.v}`);
+    assert.equal(curve.levels.length, 5, 'linear: one level per velocity');
+
     assert.equal(r.getStatus.staleWhileMoving, 0);
     const md = toMotionMarkdown(r);
     assert.match(md, /Distinct speed levels \(within 8%\): 5 over 5 velocities/);
     assert.match(md, /windows below half the rate: 0 of/);
     assert.match(md, /## Slow pan/);
+    assert.match(md, /ContinuousMove pan curve at zoom 0.300, 6 s runs/);
     assert.match(md, /AbsoluteMove every 1 s, 0.00022 units further/);
 
     const back = await restore(adapter, START, {wait: clock.wait, now: clock.now});
