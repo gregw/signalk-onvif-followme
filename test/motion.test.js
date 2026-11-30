@@ -194,6 +194,7 @@ test('velocity: deadzone from the calibration slope, pan across the seam, zoom o
     assert.deepEqual(params, {
         leadS: 1,
         deadzone: (0.05 * Math.PI) / 180,
+        catchRate: (0.15 * Math.PI) / 180,
         correctionS: 5,
         tiltDeadband: 0.002,
         zoomDeadband: 0.02,
@@ -250,4 +251,46 @@ test('checkMotion: velocity parameters', () => {
     });
     assert.match(m.checkMotion({type: 'velocity', deadzone: 1}, checkSetting).error, /deadzone must be 0..0.0349/);
     assert.match(m.checkMotion({type: 'velocity', lookaheadS: 2}, checkSetting).error, /not a velocity parameter/);
+});
+
+test('velocityAxis: below catchRate, catch at it (not the floor) and hold', () => {
+    const base = {deadzone: 0.0003, correctionS: 5, gain: 0.0161, catchRate: 0.0009};
+    // Aim moving 0.0005/s: above the floor but below the catch rate, so not tracked.
+    let a = m.velocityAxis({...base, e: 0.0004, rate: 0.0005, dir: 0});
+    assert.equal(a.mode, 'catch');
+    near(a.v, 0.0009 / 0.0161, 1e-12, 'at the catch rate');
+    a = m.velocityAxis({...base, e: 0.0002, rate: 0.0005, dir: 0});
+    assert.equal(a.mode, 'hold', 'inside the deadzone');
+    a = m.velocityAxis({...base, e: -0.0002, rate: 0.0005, dir: 1});
+    assert.equal(a.mode, 'catch', 'not yet deadzone ahead');
+    a = m.velocityAxis({...base, e: -0.00031, rate: 0.0005, dir: 1});
+    assert.equal(a.mode, 'hold', 'deadzone ahead: hold');
+    a = m.velocityAxis({...base, e: 0.0001, rate: 0.001, dir: 0});
+    assert.equal(a.mode, 'track', 'faster than the catch rate: tracked');
+    // catchRate below the floor: the floor.
+    a = m.velocityAxis({...base, catchRate: 0, e: 0.0004, rate: 0.0001, dir: 0});
+    near(a.v, m.CONTINUOUS_FLOOR_RATE / 0.0161, 1e-12, 'at the floor');
+});
+
+test('velocityTilt: whole ticks, stop before overshooting by more than half a tick, no hunting', () => {
+    const base = {deadband: 0.002, rate: 0, slowV: 0.0174, slowRate: 0.0023, tickS: 1};
+    // The 2026-11-30 log: tilt 0.0013 off, inside the deadband: hold.
+    assert.equal(m.velocityTilt({...base, e: -0.0013, dir: 0}).mode, 'hold');
+    // Past the deadband but less than a tick's movement (0.0023): hold, a tick would overshoot more.
+    assert.equal(m.velocityTilt({...base, e: -0.0021, dir: 0}).mode, 'hold');
+    let a = m.velocityTilt({...base, e: -0.0024, dir: 0});
+    assert.deepEqual(a, {v: -0.0174, dir: -1, mode: 'catch'});
+    // One tick later 0.0001 short: less than half a tick, stop.
+    assert.equal(m.velocityTilt({...base, e: -0.0001, dir: -1}).mode, 'hold');
+    // Still more than half a tick to go: carry on.
+    assert.equal(m.velocityTilt({...base, e: -0.0015, dir: -1}).mode, 'catch');
+    // Overshot by up to half a tick: below the start threshold, so it holds (no hunting).
+    assert.equal(m.velocityTilt({...base, e: 0.00115, dir: 0}).mode, 'hold');
+    // A deadband bigger than a tick's movement is the threshold.
+    assert.equal(m.velocityTilt({...base, slowRate: 0.001, e: 0.0019, dir: 0}).mode, 'hold');
+    assert.equal(m.velocityTilt({...base, slowRate: 0.001, e: 0.0021, dir: 0}).mode, 'catch');
+    // An aim tilting faster than the slowest rate is tracked in proportion.
+    a = m.velocityTilt({...base, rate: 0.0046, e: 0, dir: 0});
+    assert.equal(a.mode, 'track');
+    near(a.v, 0.0348, 1e-12, 'twice the slowest rate: twice slowV');
 });
