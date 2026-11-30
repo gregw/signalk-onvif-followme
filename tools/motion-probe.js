@@ -21,9 +21,9 @@ const {CONN_OPTIONS, CONN_HELP, connFromArgs} = require('./cli-common');
 
 const HELP = `Usage: node tools/motion-probe.js --host <ip> [options]
 
-Measures how the camera moves and writes a report. Takes about 15 minutes (5 with --quick).
+Measures how the camera moves and writes a report. Takes about 20 minutes (7 with --quick).
 For the slow pan tests alone, at full zoom as a distant boat would be:
-  --only slow-abs,slow-chain,slow-cont --home=<x>,<y>,1
+  --only slow-abs,slow-chain,slow-cont,slow-curve --home=<x>,<y>,1
 The camera is put back where it started at the end, or on Ctrl-C.
 
 ${CONN_HELP}
