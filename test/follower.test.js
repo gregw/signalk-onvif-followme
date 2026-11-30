@@ -405,7 +405,7 @@ function arcBoat(fix, range, sog, b0) {
 }
 
 test('velocity zone, boat slower than the camera can pan: holds and slow moves across the deadzone', async (t) => {
-    const {follower, fix, run, fakes} = await velocitySetup(t);
+    const {follower, fix, run, fakes} = await velocitySetup(t, {catchRate: 0});
     // 2000 m, 1.38 m/s: 0.00069 rad/s, 0.00022 pan units/s (the jackson log's rate), below the
     // 0.00028 floor. Deadzone 0.05 degrees = 0.00028 units here (180 degrees per unit).
     const boat = arcBoat(fix, 2000, 1.38, 200);
@@ -495,4 +495,67 @@ test('velocity zone: no camera position stops the camera; switching to paced sto
     await run(TICK, boat.step);
     const last = fakes[0].calls.slice(-3).map((c) => c[0]);
     assert.ok(last.includes('stop') && last.at(-1) === 'absoluteMove', `stop, then paced: ${last}`);
+});
+
+test('velocity zone, catch rate: short quick moves ahead of the boat, long holds', async (t) => {
+    const {follower, fix, run, fakes} = await velocitySetup(t, {deadzone: (0.2 * Math.PI) / 180});
+    // As above, 0.00022 pan units/s; catch 0.15 deg/s = 0.00083 units/s at 180 degrees per unit.
+    const boat = arcBoat(fix, 2000, 1.38, 200);
+    const reasons = [];
+    const errors = [];
+    await run(30000, boat.step);
+    const settled = fakes[0].calls.length;
+    for (let i = 0; i < 120; i++) {
+        await run(TICK, boat.step);
+        reasons.push(follower.status().cameras.c1.reason);
+        const st = await fakes[0].getStatus();
+        errors.push(truePtz(at(boat.bearing(), 2000)).x - st.x);
+    }
+    // The fake records the rate it moves at (units/s).
+    const sent = fakes[0].calls
+        .slice(settled)
+        .filter((q) => q[0] === 'continuousMove')
+        .map((q) => Math.abs(q[1].x));
+    for (const r of sent.filter((r) => r > 0)) assert.ok(r >= 0.0008, `pans at the catch rate: ${r}`);
+    const moving = reasons.filter((r) => r !== 'velocity hold').length / reasons.length;
+    // 0.00022 / 0.00083: moving about 27% of the time.
+    near(moving, 0.27, 0.1, 'share of time moving');
+    // Deadzone 0.2 degrees = 0.0011 units: the boat stays within about that of the camera.
+    const worst = Math.max(...errors.map(Math.abs));
+    assert.ok(worst < 0.0011 + 0.0009, `within the deadzone and a tick: worst ${worst}`);
+    let cycles = 0;
+    for (let i = 1; i < reasons.length; i++)
+        if (reasons[i] === 'velocity hold' && reasons[i - 1] !== 'velocity hold') cycles++;
+    // A cycle: hold while the boat crosses 2 deadzones (0.0022 units at 0.00022/s, 10 s), then
+    // catch 0.0022 at 0.00083 - 0.00022 (about 4 s, in whole ticks): about 15 s.
+    assert.ok(cycles >= 6 && cycles <= 10, `hold/move cycles in 120 s: ${cycles}`);
+});
+
+test('velocity zone, tilt 9 times faster than pan: corrects in a tick or two without hunting', async (t) => {
+    // The jackson log (zoom 1) tilted about 9 times the pan gain; here the zoom is 0.65, pan gain
+    // about 0.03. At 0.3 the previous tilt (pan gain, correction tracking) hunts; checked.
+    const tiltGain = 0.3;
+    const {follower, fix, run, fakes} = await velocitySetup(t, {}, {wrap: (a) => measuredCamera(a, {tiltGain})});
+    const boat = arcBoat(fix, 2000, 1.38, 200);
+    await run(30000, boat.step);
+    // Knock the tilt off by 0.004, as if it had drifted: it must come back and stay.
+    const st0 = await fakes[0].getStatus();
+    await fakes[0].absoluteMove({x: st0.x, y: st0.y + 0.004, zoom: st0.zoom});
+    const tiltDirs = [];
+    const ys = [];
+    for (let i = 0; i < 40; i++) {
+        await run(TICK, boat.step);
+        tiltDirs.push(Math.sign(follower.status().cameras.c1.velocity?.y || 0));
+        ys.push((await fakes[0].getStatus()).y - truePtz(at(boat.bearing(), 2000)).y);
+    }
+    let reversals = 0;
+    let lastDir = 0;
+    for (const d of tiltDirs.filter((d) => d !== 0)) {
+        if (lastDir && d !== lastDir) reversals++;
+        lastDir = d;
+    }
+    assert.equal(reversals, 0, `tilt never reverses: ${tiltDirs.join(',')}`);
+    const end = ys.slice(-20).map(Math.abs);
+    assert.ok(Math.max(...end) < 0.0025, `tilt settles within the deadband and half a tick: ${Math.max(...end)}`);
+    assert.ok(follower.status().cameras.c1.zone.motion === 'velocity');
 });

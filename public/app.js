@@ -621,7 +621,13 @@
         [
             'deadzone',
             'Deadzone, deg',
-            'When the boat is too slow for the camera to follow smoothly, the camera holds until this far behind, then moves slowly until this far ahead',
+            'When the boat is too slow for the camera to follow smoothly, the camera holds until the boat is this far past centre, then moves until this far ahead of it',
+            DEG
+        ],
+        [
+            'catchRate',
+            'Catch, deg/s',
+            'Slower than this the camera does not pan with the boat: it moves at this rate to the deadzone ahead, then holds. 0 is the camera\u2019s slowest, which steps visibly',
             DEG
         ],
         ['correctionS', 'Correction, s', 'A lag closes at lag / this per second'],
@@ -991,7 +997,7 @@
                     keepalive: 'refreshing the view',
                     paced: 'moving with the boat',
                     'velocity track': 'moving with the boat',
-                    'velocity catch': 'moving slowly across the deadzone',
+                    'velocity catch': 'moving at the catch rate to the deadzone ahead',
                     'velocity hold': 'holding inside the deadzone'
                 }[r] || r;
             return ['ok', `In ${c.zone.name}: ${what} (${why}).`];

@@ -780,6 +780,7 @@ test('two cameras: add, switch, a zone each, motion editor, paced follow, delete
         if (!(await vrow.count())) await page.locator(`#zones tr[data-zone="${z1.id}"] button.gear`).click();
         await vrow.locator('[name=deadzone]').waitFor();
         assert.equal(await vrow.locator('[name=deadzone]').getAttribute('placeholder'), '0.05');
+        assert.equal(await vrow.locator('[name=catchRate]').getAttribute('placeholder'), '0.15', 'catch in deg/s');
         assert.equal(await vrow.locator('[name=leadS]').getAttribute('placeholder'), '1');
         assert.equal(await vrow.locator('[name=lookaheadS]').count(), 0, 'velocity has no lookahead');
         await vrow.locator('[name=deadzone]').fill('0.1');
