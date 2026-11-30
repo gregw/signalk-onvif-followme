@@ -115,6 +115,22 @@ test('zone, capture into the camera set, derived bearing/range, goto, geometry q
     const fake = srv.cameras[srv.cameras.length - 1].adapter;
     assert.deepEqual(fake.calls.filter((c) => c[0] === 'absoluteMove').pop()[1], {x: 0.25, y: -0.1, zoom: 0.2});
 
+    // Mount moved: camera put back on the landmark at 0.27, -0.09; every sample shifts by that.
+    await call('POST', '/camera/apt/move', {mode: 'absolute', x: 0.27, y: -0.09, zoom: 0.2});
+    await settle();
+    const sh = await call('POST', `/calibration/${calId}/${cap.body.id}/shift`);
+    assert.equal(sh.status, 200, JSON.stringify(sh.body));
+    assert.ok(Math.abs(sh.body.dx - 0.02) < 1e-9 && Math.abs(sh.body.dy - 0.01) < 1e-9, JSON.stringify(sh.body));
+    assert.equal(sh.body.samples, 1);
+    const shifted = (await call('GET', `/calibration/${calId}`)).body.samples[0].ptz;
+    assert.ok(Math.abs(shifted.x - 0.27) < 1e-9 && Math.abs(shifted.y + 0.09) < 1e-9, JSON.stringify(shifted));
+    const undo = await call('POST', `/calibration/${calId}/shift`, {dx: -sh.body.dx, dy: -sh.body.dy});
+    assert.equal(undo.status, 200);
+    const back = (await call('GET', `/calibration/${calId}`)).body.samples[0].ptz;
+    assert.ok(Math.abs(back.x - 0.25) < 1e-9 && Math.abs(back.y + 0.1) < 1e-9, JSON.stringify(back));
+    assert.equal((await call('POST', `/calibration/${calId}/shift`, {dx: 'x'})).status, 400);
+    assert.equal((await call('POST', `/calibration/${calId}/nope/shift`)).status, 404);
+
     const geo = await call('GET', '/geometry?cameraId=apt&latitude=-27.4&longitude=153.2');
     assert.deepEqual(geo.body.zones, [zoneId]);
     const outside = await call('GET', '/geometry?cameraId=apt&latitude=-27.3&longitude=153.2');

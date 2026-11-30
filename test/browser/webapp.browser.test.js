@@ -294,6 +294,33 @@ test('capture without any zone goes to the camera set; fixed zone view; override
         assert.equal(st.zones[0].priority, 5);
         assert.deepEqual(st.zones[0].mode.ptz, {x: -0.3, y: 0.2, zoom: 0});
         if (SHOT_DIR) await page.screenshot({path: path.join(SHOT_DIR, 'fixed.png'), fullPage: true});
+
+        // Mount moved: put the camera back on Pile 7's landmark, Shift all, then Undo.
+        const calId = st.cameras[0].calibrationId;
+        const pile = (await (await fetch(`${fresh.api}/calibration/${calId}`)).json()).samples[0].ptz;
+        await page.fill('#absForm [name=x]', String(pile.x + 0.02));
+        await page.fill('#absForm [name=y]', String(pile.y - 0.01));
+        await page.fill('#absForm [name=zoom]', String(pile.zoom));
+        await page.click('#absForm button[type=submit]');
+        await page.locator('#status', {hasText: `pan ${(pile.x + 0.02).toFixed(3)}`}).waitFor();
+        await page.locator('#status', {hasText: 'IDLE'}).waitFor();
+        page.once('dialog', (d) => d.accept());
+        await page.locator('#samples tbody tr', {hasText: 'Pile 7'}).locator('button.shift').click();
+        await page.locator('#calMsg', {hasText: 'Shifted 1 sample and 1 fixed view by pan 0.0200'}).waitFor();
+        if (SHOT_DIR) await page.screenshot({path: path.join(SHOT_DIR, 'shift.png'), fullPage: true});
+        st = await (await fetch(fresh.api + '/state')).json();
+        near(st.zones[0].mode.ptz.x, -0.28, 1e-9, 'fixed view pan shifted');
+        near(st.zones[0].mode.ptz.y, 0.19, 1e-9, 'fixed view tilt shifted');
+        await page.waitForFunction(() =>
+            /view: -0\.280, 0\.190, 0\.000/.test(document.querySelector('#zones tbody td.view-cell').title)
+        );
+        await page.locator('#calMsg button', {hasText: 'Undo'}).click();
+        await page.locator('#calMsg', {hasText: 'Undid shift: 1 sample and 1 fixed view by pan -0.0200'}).waitFor();
+        st = await (await fetch(fresh.api + '/state')).json();
+        near(st.zones[0].mode.ptz.x, -0.3, 1e-9, 'fixed view pan restored');
+        const after = (await (await fetch(`${fresh.api}/calibration/${calId}`)).json()).samples[0].ptz;
+        near(after.x, pile.x, 1e-9, 'sample pan restored');
+        near(after.y, pile.y, 1e-9, 'sample tilt restored');
         assert.deepEqual(errors, []);
     } finally {
         await ctx.close();
