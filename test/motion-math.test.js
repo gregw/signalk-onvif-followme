@@ -95,3 +95,43 @@ test('percentiles', () => {
     assert.deepEqual(M.percentiles([5, 1, 3, 2, 4]), [3, 5, 5]);
     assert.deepEqual(M.percentiles([]), [null, null, null]);
 });
+
+test('panTiltIdle: agsh and bare move status strings', () => {
+    assert.equal(M.panTiltIdle('panTilt=IDLE zoom=MOVING'), true);
+    assert.equal(M.panTiltIdle('panTilt=MOVING zoom=IDLE'), false);
+    assert.equal(M.panTiltIdle('IDLE'), true);
+    assert.equal(M.panTiltIdle(undefined), null);
+});
+
+test('stepStats: a readback that moves in steps with holds', () => {
+    // The jackson log (2026-11-30): pan readback in 1/4500 unit quanta, 2 or 3 quanta at a
+    // time. Here: 2 quanta at 0 ms, 3 at 2000 ms, 2 at 5000 ms; reads every 100 ms; IDLE
+    // for the 1000 ms before each step after the first.
+    const q = 1 / 4500;
+    const x = (t) => (t < 0 ? 0 : t < 2000 ? 2 * q : t < 5000 ? 5 * q : 7 * q);
+    const samples = series((t) => x(t - 1), 6000).map((s) => ({
+        ...s,
+        moveStatus:
+            (s.t > 1000 && s.t <= 2000) || (s.t > 4000 && s.t <= 5000)
+                ? 'panTilt=IDLE zoom=IDLE'
+                : 'panTilt=MOVING zoom=IDLE'
+    }));
+    const st = M.stepStats(samples, 'x');
+    assert.equal(st.changes, 3);
+    near(st.minStep, 2 * q, 1e-12, 'min step');
+    near(st.medianStep, 2 * q, 1e-12, 'median step');
+    near(st.maxStep, 3 * q, 1e-12, 'max step');
+    assert.equal(st.meanHoldMs, 2500);
+    assert.equal(st.maxHoldMs, 3000);
+    near(st.idleFraction, 20 / 61, 1e-12, 'idle fraction');
+});
+
+test('stepStats: a smooth readback changes on every read', () => {
+    const st = M.stepStats(
+        series((t) => t / 1e6, 2000),
+        'x'
+    );
+    assert.equal(st.changes, 20);
+    assert.equal(st.meanHoldMs, 100);
+    assert.equal(st.idleFraction, null);
+});

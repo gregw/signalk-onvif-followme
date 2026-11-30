@@ -2,8 +2,9 @@
 'use strict';
 /*
  * Measure how the camera moves (ContinuousMove speed curves, resend and speed-change
- * smoothness, zoom during pan, AbsoluteMove speed and chaining), for choosing a smooth follow
- * algorithm. Moves the camera for several minutes, then puts it back where it started.
+ * smoothness, zoom during pan, AbsoluteMove speed and chaining, slow pan steps and holds),
+ * for choosing a smooth follow algorithm. Moves the camera for several minutes, then puts it
+ * back where it started.
  *
  *   node tools/motion-probe.js --host 192.0.2.64 [--quick] [--only pan-curve,resend]
  *
@@ -20,7 +21,9 @@ const {CONN_OPTIONS, CONN_HELP, connFromArgs} = require('./cli-common');
 
 const HELP = `Usage: node tools/motion-probe.js --host <ip> [options]
 
-Measures how the camera moves and writes a report. Takes about 10 minutes (3 with --quick).
+Measures how the camera moves and writes a report. Takes about 15 minutes (5 with --quick).
+For the slow pan tests alone, at full zoom as a distant boat would be:
+  --only slow-abs,slow-chain,slow-cont --home=<x>,<y>,1
 The camera is put back where it started at the end, or on Ctrl-C.
 
 ${CONN_HELP}
@@ -32,6 +35,8 @@ Probe:
       --home=<x,y,zoom>  where each test starts (default: start pan, tilt within +-0.7, zoom 0.25..0.6);
                          use = so a negative pan is not read as an option
       --chain-rate <n>   abs-chain pan rate to aim for, units/s (default 0.01)
+      --slow-step <n>    slow-chain pan advance per second, units (default 0.00022)
+      --slow-seconds <n> length of each slow run (default 20, 10 with --quick)
       --out <dir>        report directory (default reports/<timestamp>-motion)`;
 
 async function main() {
@@ -43,6 +48,8 @@ async function main() {
             quick: {type: 'boolean', default: false},
             home: {type: 'string'},
             'chain-rate': {type: 'string', default: '0.01'},
+            'slow-step': {type: 'string', default: '0.00022'},
+            'slow-seconds': {type: 'string'},
             out: {type: 'string'}
         }
     });
@@ -53,6 +60,10 @@ async function main() {
     if (!LIBS.includes(values.lib)) throw new Error(`unknown --lib ${values.lib}`);
     const only = values.only ? new Set(values.only.split(',')) : undefined;
     if (only) for (const n of only) if (!TESTS.includes(n)) throw new Error(`unknown test ${n}`);
+    const slowStep = Number(values['slow-step']);
+    if (!(slowStep > 0 && slowStep < 0.1)) throw new Error('--slow-step must be a number in (0, 0.1)');
+    const slowS = values['slow-seconds'] === undefined ? null : Number(values['slow-seconds']);
+    if (slowS !== null && !(slowS >= 3 && slowS <= 120)) throw new Error('--slow-seconds must be 3..120');
     let home;
     if (values.home) {
         const [x, y, zoom] = values.home.split(',').map(Number);
@@ -84,6 +95,8 @@ async function main() {
             quick: values.quick,
             home,
             chainRate: Number(values['chain-rate']),
+            slowStep,
+            ...(slowS === null ? {} : {slowMs: 1000 * slowS}),
             log: (l) => console.log(l)
         });
     } finally {
