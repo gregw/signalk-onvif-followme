@@ -31,8 +31,8 @@
         regions: {},
         samples: [],
         cameraId: null,
-        // Paced defaults and deadband parameter names, from GET /state (engine/motion.js).
-        motionDefaults: {paced: {}, deadband: []}
+        // Paced and velocity defaults and deadband parameter names, from GET /state (engine/motion.js).
+        motionDefaults: {paced: {}, velocity: {}, deadband: []}
     };
     // Editing a camera not saved yet (New camera): the form is blank and its id editable.
     let newCamera = false;
@@ -597,7 +597,12 @@
         v === 'fixed' ? {type: 'fixed'} : {type: 'followme', motion: v === 'deadband' ? null : {type: v}};
     function modeSelect(label) {
         const sel = el('select', {'aria-label': label});
-        sel.append(new Option('Deadband', 'deadband'), new Option('Paced', 'paced'), new Option('Fixed', 'fixed'));
+        sel.append(
+            new Option('Deadband', 'deadband'),
+            new Option('Paced', 'paced'),
+            new Option('Velocity', 'velocity'),
+            new Option('Fixed', 'fixed')
+        );
         return sel;
     }
 
@@ -606,6 +611,22 @@
         ['maxSpeed', 'Max speed', 'Fastest speed (0..1) used to catch up'],
         ['zoomDeadband', 'Zoom deadband', 'Zoom changes smaller than this are held, to avoid zoom and focus hunting'],
         ['zoomSpeed', 'Zoom speed', 'Speed (0..1) for zoom changes']
+    ];
+    // [key, label, title, scale]: the input shows value x scale (deadzone: radians on the wire,
+    // degrees here).
+    const DEG = 180 / Math.PI;
+    const VELOCITY_FIELDS = [
+        ['leadS', 'Lead, s', 'Aim where the boat will be this far ahead'],
+        [
+            'deadzone',
+            'Deadzone, deg',
+            'When the boat is too slow for the camera to follow smoothly, the camera holds until this far behind, then moves slowly until this far ahead',
+            DEG
+        ],
+        ['correctionS', 'Correction, s', 'A lag closes at lag / this per second'],
+        ['tiltDeadband', 'Tilt deadband', 'Tilt holds within this of the aim'],
+        ['zoomDeadband', 'Zoom deadband', 'Zoom changes smaller than this are held'],
+        ['zoomVelocity', 'Zoom velocity', 'ContinuousMove velocity (0..1) for zoom changes']
     ];
     const DEADBAND_FIELDS = [
         ['leadS', 'Lead, s', 'Aim where the boat will be this far ahead'],
@@ -619,11 +640,13 @@
     /** A follow zone's motion parameters: blank fields take the default, shown greyed in. */
     function motionRow(z) {
         const motion = z.mode.motion || {type: 'deadband'};
-        const paced = motion.type === 'paced';
-        const fields = paced ? PACED_FIELDS : DEADBAND_FIELDS;
+        const typed = motion.type === 'paced' || motion.type === 'velocity';
+        const fields = {paced: PACED_FIELDS, velocity: VELOCITY_FIELDS}[motion.type] || DEADBAND_FIELDS;
+        const scaleOf = Object.fromEntries(fields.map(([k, , , sc]) => [k, sc || 1]));
+        const shown = (k, v) => String(+(v * scaleOf[k]).toPrecision(6));
         const dflt = (k) => {
-            const v = paced ? state.motionDefaults.paced[k] : state.settings[k];
-            return v === null || v === undefined ? 'camera' : String(v);
+            const v = typed ? state.motionDefaults[motion.type][k] : state.settings[k];
+            return v === null || v === undefined ? 'camera' : shown(k, v);
         };
         const box = el('div', {className: 'motion-params'});
         const inputs = {};
@@ -635,10 +658,11 @@
                 placeholder: dflt(k),
                 className: 'narrow'
             });
-            input.value = motion[k] === undefined || motion[k] === null ? '' : motion[k];
+            input.value = motion[k] === undefined || motion[k] === null ? '' : shown(k, motion[k]);
             input.onchange = () => {
                 const m = {type: motion.type};
-                for (const [key, i] of Object.entries(inputs)) if (i.value !== '') m[key] = Number(i.value);
+                for (const [key, i] of Object.entries(inputs))
+                    if (i.value !== '') m[key] = Number(i.value) / scaleOf[key];
                 saveZone(z, {mode: {type: 'followme', motion: m}}, `Saved motion for ${zoneName(z)}.`);
             };
             inputs[k] = input;
@@ -647,9 +671,13 @@
         box.append(
             el('span', {
                 className: 'hint small',
-                textContent: paced
-                    ? 'Paced: a move every second, at the speed that keeps up with the boat.'
-                    : 'Deadband: a move when the aim drifts past a deadband. Blank uses Follow defaults.'
+                textContent:
+                    {
+                        paced: 'Paced: a move every second, at the speed that keeps up with the boat.',
+                        velocity:
+                            'Velocity: the camera pans continuously with the boat; when the boat is too far away for that, it holds and moves slowly across the deadzone. For distant zones.'
+                    }[motion.type] ||
+                    'Deadband: a move when the aim drifts past a deadband. Blank uses Follow defaults.'
             })
         );
         return el('tr', {className: 'motion-row', dataset: {motionFor: z.id}}, el('td', {colSpan: COLS}, box));
@@ -960,7 +988,10 @@
                     moving: 'waiting for idle',
                     first: 'first move',
                     keepalive: 'refreshing the view',
-                    paced: 'moving with the boat'
+                    paced: 'moving with the boat',
+                    'velocity track': 'moving with the boat',
+                    'velocity catch': 'moving slowly across the deadzone',
+                    'velocity hold': 'holding inside the deadzone'
                 }[r] || r;
             return ['ok', `In ${c.zone.name}: ${what} (${why}).`];
         }
@@ -996,7 +1027,12 @@
         $('#lvReason').textContent = c ? `${c.reason}, ${c.sent} moves sent` : '-';
         const ptz = (v) => (v ? `pan ${fmtN(v.x)}  tilt ${fmtN(v.y)}  zoom ${fmtN(v.zoom)}` : '-');
         $('#lvWant').textContent = c ? ptz(c.want) : '-';
-        $('#lvLast').textContent = c && c.last ? `${ptz(c.last)}  ${c.last.ageS.toFixed(1)} s ago` : '-';
+        $('#lvLast').textContent =
+            c && c.velocity
+                ? `velocity pan ${fmtN(c.velocity.x, 4)}  tilt ${fmtN(c.velocity.y, 4)}  zoom ${fmtN(c.velocity.zoom, 4)}`
+                : c && c.last
+                  ? `${ptz(c.last)}  ${c.last.ageS.toFixed(1)} s ago`
+                  : '-';
         $('#lvCam').textContent = lastStatus ? `${ptz(lastStatus)}  ${lastStatus.moveStatus || ''}` : '-';
     }
 

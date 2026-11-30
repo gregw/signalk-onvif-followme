@@ -2,6 +2,11 @@
 
 Notable changes to signalk-onvif-followme. Versions follow [semver](https://semver.org/); prereleases (`-dev.N`) are published under the npm `dev` tag.
 
+## Unreleased
+
+- Follow: a Velocity motion for distant zones. On the Phase 0 camera an AbsoluteMove cannot pan slower than about 0.3 deg/s and ignores target changes under about 0.1 degree, so paced follow on a boat several kilometres away panned in visible jumps. Velocity uses ContinuousMove at the boat's own rate where the camera can go that slowly, and otherwise holds, then pans at its slowest across an angular deadzone (default 0.05 degrees, shown in degrees in the zone's motion settings). Each command stops the camera by itself after 3 s, and the loop stops it when it leaves the zone.
+- Camera tools: `tools/motion-probe.js` slow pan tests (slow-abs, slow-chain, slow-cont, slow-curve): AbsoluteMove and ContinuousMove below the speeds probed before, with readback steps, holds and IDLE.
+
 ## 0.4.0 (2026-10-26)
 
 - Camera tools: `tools/motion-probe.js` measures how the camera moves (ContinuousMove speed curves, resend and speed change smoothness, zoom during pan, AbsoluteMove speed and chaining).

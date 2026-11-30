@@ -148,3 +148,106 @@ test('paced: first move goes at maxSpeed', () => {
     assert.deepEqual(d.speed, {x: 0.5, y: 0.5, zoom: 1});
     assert.deepEqual(d.send, {x: 0.1, y: 0.2, zoom: 0.3});
 });
+
+test('continuousGain: the measured points, interpolated between, held beyond', () => {
+    assert.equal(m.continuousGain(0.25), 0.067);
+    assert.equal(m.continuousGain(1), 0.0161);
+    near(m.continuousGain(0.9), (0.0208 + 0.0161) / 2, 1e-12, 'halfway 0.8..1');
+    assert.equal(m.continuousGain(0.1), 0.067);
+    assert.equal(m.continuousGain(NaN), 0.067);
+});
+
+test('velocityAxis: track above the floor, catch and hold below it', () => {
+    const base = {deadzone: 0.00028, correctionS: 5, gain: 0.0161};
+    // Above the floor: v is the needed rate over the gain.
+    let a = m.velocityAxis({...base, e: 0, rate: 0.001, dir: 0});
+    assert.equal(a.mode, 'track');
+    near(a.v, 0.001 / 0.0161, 1e-12, 'track v');
+    // Correction: a lag of 0.0005 adds 0.0001 units/s.
+    near(m.velocityAxis({...base, e: 0.0005, rate: 0.001, dir: 1}).v, 0.0011 / 0.0161, 1e-12, 'with correction');
+    // The jackson case, 0.00022 units/s, below the 0.00028 floor.
+    const slowest = 0.00028 / 0.0161;
+    a = m.velocityAxis({...base, e: 0.0002, rate: 0.00022, dir: 0});
+    assert.deepEqual(a, {v: 0, dir: 0, mode: 'hold'}, 'inside the deadzone: hold');
+    a = m.velocityAxis({...base, e: 0.00029, rate: 0.00022, dir: 0});
+    assert.equal(a.mode, 'catch', 'deadzone behind: move');
+    near(a.v, slowest, 1e-12, 'at the slowest rate');
+    a = m.velocityAxis({...base, e: -0.0002, rate: 0.00022, dir: 1});
+    assert.equal(a.mode, 'catch', 'ahead, but not yet by the deadzone: carry on');
+    a = m.velocityAxis({...base, e: -0.0003, rate: 0.00022, dir: 1});
+    assert.deepEqual(a, {v: 0, dir: 0, mode: 'hold'}, 'deadzone ahead: hold');
+    a = m.velocityAxis({...base, e: -0.0003, rate: 0.00022, dir: 0});
+    assert.equal(a.mode, 'hold', 'ahead of an aim coming back toward the camera: wait for it');
+    a = m.velocityAxis({...base, e: -0.0003, rate: 0, dir: 0});
+    assert.equal(a.mode, 'catch', 'a stationary aim off by the deadzone: move to it');
+    assert.equal(a.dir, -1);
+    a = m.velocityAxis({...base, e: -0.0001, rate: 0, dir: -1});
+    assert.equal(a.mode, 'catch', 'moving down, a stationary aim still below');
+    a = m.velocityAxis({...base, e: 0.00001, rate: 0, dir: -1});
+    assert.equal(a.mode, 'hold', 'reached a stationary aim: hold there, not deadzone past it');
+    // Never below the slowest velocity that moves at all.
+    near(m.velocityAxis({...base, e: 0, rate: 0.00029, dir: 0, gain: 0.067}).v, 0.005, 1e-12, 'min v');
+});
+
+test('velocity: deadzone from the calibration slope, pan across the seam, zoom on and off', () => {
+    const params = m.resolveMotion({type: 'velocity'}, SETTINGS).params;
+    assert.deepEqual(params, {
+        leadS: 1,
+        deadzone: (0.05 * Math.PI) / 180,
+        correctionS: 5,
+        tiltDeadband: 0.002,
+        zoomDeadband: 0.02,
+        zoomVelocity: 0.05
+    });
+    const r = m.velocity({
+        want: {x: -0.9999, y: 0.5, zoom: 1},
+        rate: {x: 0.001, y: 0},
+        from: {x: 0.9999, y: 0.5, zoom: 1},
+        dir: null,
+        panPerRadian: 1 / Math.PI,
+        params
+    });
+    // 0.05 degrees at 180 degrees per unit.
+    near(r.deadzone, 0.05 / 180, 1e-12, 'deadzone in pan units');
+    near(r.error.x, 0.0002, 1e-12, 'pan error across the seam');
+    near(r.send.x, (0.001 + 0.0002 / 5) / 0.0161, 1e-12, 'pan v');
+    assert.equal(r.send.y, 0);
+    assert.equal(r.send.zoom, 0);
+    assert.equal(r.reason, 'velocity track');
+
+    const z = (wantZoom, fromZoom, dz) =>
+        m.velocity({
+            want: {x: 0, y: 0, zoom: wantZoom},
+            rate: {x: 0, y: 0},
+            from: {x: 0, y: 0, zoom: fromZoom},
+            dir: {x: 0, y: 0, zoom: dz},
+            panPerRadian: 1 / Math.PI,
+            params
+        });
+    assert.equal(z(0.83, 0.8, 0).send.zoom, 0.05, 'past the zoom deadband: zoom in');
+    assert.equal(z(0.81, 0.8, 1).send.zoom, 0.05, 'still more than a quarter of it to go');
+    assert.equal(z(0.804, 0.8, 1).send.zoom, 0, 'within a quarter: stop');
+    assert.equal(z(0.79, 0.8, 1).send.zoom, 0, 'past the aim: stop');
+    assert.equal(z(0.81, 0.8, 0).send.zoom, 0, 'inside the deadband: hold');
+    const still = z(0.8, 0.8, 0);
+    assert.equal(still.reason, 'velocity hold');
+    // A negative calibration slope (pan decreasing with bearing) gives the same deadzone.
+    const neg = m.velocity({
+        want: {x: 0, y: 0, zoom: 0},
+        rate: {x: 0, y: 0},
+        from: {x: 0, y: 0, zoom: 0},
+        dir: null,
+        panPerRadian: -1 / Math.PI,
+        params
+    });
+    near(neg.deadzone, 0.05 / 180, 1e-12, 'abs slope');
+});
+
+test('checkMotion: velocity parameters', () => {
+    assert.deepEqual(m.checkMotion({type: 'velocity', deadzone: 0.002, leadS: 0}, checkSetting), {
+        motion: {type: 'velocity', deadzone: 0.002, leadS: 0},
+        error: null
+    });
+    assert.match(m.checkMotion({type: 'velocity', deadzone: 1}, checkSetting).error, /deadzone must be 0..0.0349/);
+    assert.match(m.checkMotion({type: 'velocity', lookaheadS: 2}, checkSetting).error, /not a velocity parameter/);
+});
