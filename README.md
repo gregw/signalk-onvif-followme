@@ -25,7 +25,7 @@ npm install signalk-onvif-followme
 Restart the server, enable the plugin, then open the webapp. In outline:
 
 1. **Camera:** connection details and the camera's position and height, set from a waypoint. **New camera** adds another; the picker in the header then chooses which one the page shows.
-2. **Calibration:** pick a waypoint, centre it under the cross hairs, Capture. Repeat around the area the boat uses. **Test** aims as if the boat were at a waypoint and names the samples it used. Inside the calibrated area the aim is interpolated in the smallest triangle of samples around the target; outside, it is fitted from the 3 nearest. Landmarks whose charted position you trust beat chart symbols, and far landmarks forgive a few metres of error that near ones do not.
+2. **Calibration:** pick a waypoint, centre it under the cross hairs, Capture. Repeat around the area the boat uses. **Test** aims as if the boat were at a waypoint and names the samples it used. Inside the calibrated area the aim is interpolated in the smallest triangle of samples around the target; outside, it is fitted from the 3 nearest. Landmarks whose charted position you trust beat chart symbols, and far landmarks forgive a few metres of error that near ones do not. If the mount moves, **Go to** any sample, jog the camera back onto its landmark and press **Shift all**: every sample and fixed zone view of that camera moves by the same pan and tilt offset (zoom unchanged), with an **Undo**.
 3. **Zones:** draw regions in Freeboard, then add each to a camera. A zone's mode is **Deadband** (move when the aim drifts past a deadband; the original), **Paced** (a move every second at the speed that keeps up with the boat, for smooth panning close in), **Velocity** (continuous panning for distant zones: where the boat moves too slowly across the view for the camera to pan smoothly, it holds and then pans slowly across an angular deadzone) or **Fixed** (one stored view). The gear button beside a follow zone opens its motion settings; blank fields use the defaults.
 4. **Follow:** switch on, and watch it in **Follow live**.
 
@@ -68,11 +68,11 @@ journalctl -u signalk --since "2026-10-23 17:30" --until "2026-10-23 20:00" -o c
 
 The plugin's one option, **ONVIF library**, picks the backend; the tools take it as `--lib`.
 
-| Backend | Library | Role | Used with a real camera in the plugin |
-|---|---|---|---|
-| `agsh` | `onvif` 0.8.3 (agsh/onvif) | default | yes |
-| `agsh-rc` | `onvif` 1.0.0-rc.3, installed as `onvif-rc` | watch only | no |
-| `node-onvif` | node-onvif vendored from signalk-onvif-camera 1.3.2 | fallback / comparison | no |
+| Backend      | Library                                             | Role                  | Used with a real camera in the plugin |
+| ------------ | --------------------------------------------------- | --------------------- | ------------------------------------- |
+| `agsh`       | `onvif` 0.8.3 (agsh/onvif)                          | default               | yes                                   |
+| `agsh-rc`    | `onvif` 1.0.0-rc.3, installed as `onvif-rc`         | watch only            | no                                    |
+| `node-onvif` | node-onvif vendored from signalk-onvif-camera 1.3.2 | fallback / comparison | no                                    |
 
 ## Licence
 

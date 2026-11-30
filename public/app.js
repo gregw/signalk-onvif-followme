@@ -22,6 +22,7 @@
         m === null || m === undefined ? '-' : m < 10000 ? `${m.toFixed(0)} m` : `${(m / 1000).toFixed(2)} km`;
     const fmtDeg = (r) => (r === null || r === undefined ? '-' : deg(r).toFixed(2) + '°');
     const fmtN = (v, d = 3) => (v === null || v === undefined ? '-' : Number(v).toFixed(d));
+    const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
     const state = {
         cameras: [],
@@ -1080,7 +1081,6 @@
         } catch {
             return msg('#zoneMsg', `${file.name} is not JSON.`, 'bad');
         }
-        const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
         const count = (d) =>
             (d.version === 1 ? '' : `${plural((d.cameras || []).length, 'camera')}, settings, `) +
             `${plural((d.zones || []).length, 'zone')} and ` +
@@ -1291,6 +1291,54 @@
 
     window.addEventListener('resize', fitSampleRows);
 
+    /**
+     * Mount moved: offset every sample and fixed view of the camera so this sample matches
+     * where the camera points now. The result message carries an Undo button.
+     */
+    async function shiftAll(t, s) {
+        const ok = confirm(
+            `Shift all samples and fixed views of this camera?\n\n` +
+                `Use this after the mount has moved: Go to ${s.name || 'the sample'}, jog the camera back onto ` +
+                `its landmark, then Shift all.`
+        );
+        if (!ok) return;
+        let r;
+        try {
+            r = await api('POST', `/calibration/${t.id}/${s.id}/shift`);
+        } catch (err) {
+            return msg('#calMsg', err.message, 'bad');
+        }
+        await afterShift(t, r, 'Shifted');
+    }
+
+    async function afterShift(t, r, verb) {
+        try {
+            state.zones = (await api('GET', '/state')).zones;
+            renderZones();
+        } catch (err) {
+            showError(err);
+        }
+        await renderCalibration();
+        // Pan degrees from 180 per pan unit: the calibration estimate, not a camera fact.
+        msg(
+            '#calMsg',
+            `${verb} ${plural(r.samples, 'sample')} and ${plural(r.fixedViews, 'fixed view')} by pan ${fmtN(r.dx, 4)} ` +
+                `(about ${(r.dx * 180).toFixed(2)}°), tilt ${fmtN(r.dy, 4)}. `,
+            'ok'
+        );
+        if (verb !== 'Shifted') return;
+        const undo = el('button', {type: 'button', textContent: 'Undo'});
+        undo.onclick = async () => {
+            try {
+                const back = await api('POST', `/calibration/${t.id}/shift`, {dx: -r.dx, dy: -r.dy});
+                await afterShift(t, back, 'Undid shift:');
+            } catch (err) {
+                msg('#calMsg', err.message, 'bad');
+            }
+        };
+        $('#calMsg').append(undo);
+    }
+
     async function renderCalibration() {
         const tbody = $('#samples tbody');
         const t = calTarget();
@@ -1335,7 +1383,14 @@
                 await api('DELETE', `/calibration/${t.id}/${s.id}`).catch(showError);
                 renderCalibration();
             };
-            tr.append(el('td', {className: 'actions'}, go, del));
+            const shift = el('button', {
+                type: 'button',
+                textContent: 'Shift all',
+                className: 'shift',
+                title: 'The camera mount has moved: with the camera back on this sample’s landmark, shift every sample and fixed view by the same offset'
+            });
+            shift.onclick = () => shiftAll(t, s);
+            tr.append(el('td', {className: 'actions'}, go, shift, del));
             tbody.append(tr);
         }
         fitSampleRows();

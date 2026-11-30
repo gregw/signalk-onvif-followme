@@ -510,3 +510,49 @@ test('camera speedTable: optional, validated, kept when a save leaves it out', a
     await s.putCamera('apt', {...cam, speedTable: null});
     assert.equal(s.camera('apt').speedTable, undefined, 'null removes it');
 });
+
+test('shift: one pan/tilt offset on every sample and fixed view of the camera, pan wrapped', async (t) => {
+    const dir = tmp(t);
+    const s = new Store(dir).load();
+    const c = await s.putCamera('apt', cam);
+    const other = await s.putCamera('other', {...cam, conn: {...cam.conn, hostname: '10.0.0.9'}});
+    const region = (ref) => ({ref, refName: ref, polygon: square});
+    const fixed = await s.createZone({cameraId: 'apt', geometry: region('a'), mode: {type: 'fixed'}});
+    await s.setFixedView(fixed.id, {x: 0.1, y: -0.3, zoom: 0.4});
+    const unset = await s.createZone({cameraId: 'apt', geometry: region('b'), mode: {type: 'fixed'}});
+    const follow = await s.createZone({cameraId: 'apt', geometry: region('c')});
+    const otherFixed = await s.createZone({cameraId: 'other', geometry: region('a'), mode: {type: 'fixed'}});
+    await s.setFixedView(otherFixed.id, {x: 0.1, y: -0.3, zoom: 0});
+    const p = {latitude: -27.4, longitude: 153.2};
+    await s.addSample(c.calibrationId, {name: 'A', ...p}, {x: 0.98, y: 0.2, zoom: 0.5});
+    await s.addSample(c.calibrationId, {name: 'B', ...p}, {x: -0.5, y: -0.1, zoom: 0});
+    await s.addSample(other.calibrationId, {name: 'A', ...p}, {x: 0.98, y: 0.2, zoom: 0.5});
+
+    const r = await s.shiftCalibration(c.calibrationId, {dx: 0.04, dy: -0.01});
+    assert.deepEqual(r, {dx: 0.04, dy: -0.01, samples: 2, fixedViews: 1});
+    const s2 = new Store(dir).load();
+    const ptzs = s2.calibration(c.calibrationId).samples.map((x) => x.ptz);
+    const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-12, `${a} vs ${b}`);
+    near(ptzs[0].x, -0.98); // 0.98 + 0.04 folds across the seam
+    near(ptzs[0].y, 0.19);
+    assert.equal(ptzs[0].zoom, 0.5);
+    near(ptzs[1].x, -0.46);
+    near(ptzs[1].y, -0.11);
+    near(s2.zone(fixed.id).mode.ptz.x, 0.14);
+    near(s2.zone(fixed.id).mode.ptz.y, -0.31);
+    assert.equal(s2.zone(fixed.id).mode.ptz.zoom, 0.4);
+    assert.equal(s2.zone(unset.id).mode.ptz, null, 'no view captured: left unset');
+    assert.equal('ptz' in s2.zone(follow.id).mode, false);
+    assert.deepEqual(s2.zone(otherFixed.id).mode.ptz, {x: 0.1, y: -0.3, zoom: 0}, 'other camera untouched');
+    assert.deepEqual(s2.calibration(other.calibrationId).samples[0].ptz, {x: 0.98, y: 0.2, zoom: 0.5});
+
+    // Undo is the negation.
+    await s.shiftCalibration(c.calibrationId, {dx: -0.04, dy: 0.01});
+    near(s.calibration(c.calibrationId).samples[0].ptz.x, 0.98);
+    near(s.calibration(c.calibrationId).samples[0].ptz.y, 0.2);
+    near(s.zone(fixed.id).mode.ptz.x, 0.1);
+
+    await assert.rejects(s.shiftCalibration(c.calibrationId, {dx: 'x', dy: 0}), {status: 400});
+    await assert.rejects(s.shiftCalibration(c.calibrationId, {dx: 1.5, dy: 0}), {status: 400});
+    await assert.rejects(s.shiftCalibration('nope', {dx: 0, dy: 0}), {status: 404});
+});
