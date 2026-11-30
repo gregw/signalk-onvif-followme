@@ -44,10 +44,24 @@ test('motion probe on the fake camera measures its known rates', async () => {
     near(ch.rate, 0.01, 0.0005, 'chain rate');
     assert.equal(ch.dips.length, 0, 'chain is seamless on the fake');
 
+    // Slow pan (quick: speeds 0.0005 and 0.001, velocities 0.002 and 0.01, 10 s runs).
+    for (const x of r.tests['slow-abs'].runs) near(x.rate, x.speed, x.speed * 0.05, `slow abs ${x.speed}`);
+    for (const x of r.tests['slow-cont'].runs) near(x.rate, x.v, x.v * 0.05, `slow cont ${x.v}`);
+    const sc = r.tests['slow-chain'];
+    assert.equal(sc.stepUnits, 0.00022);
+    for (const x of sc.runs) {
+        // Both speeds outrun 0.00022/s: the camera arrives each second and waits, so it
+        // averages the boat's rate and shows IDLE between targets.
+        near(x.rate, 0.00022, 0.00003, `slow chain ${x.speed} rate`);
+        assert.ok(x.idleFraction > 0.3, `slow chain ${x.speed} idle ${x.idleFraction}`);
+    }
+
     assert.equal(r.getStatus.staleWhileMoving, 0);
     const md = toMotionMarkdown(r);
     assert.match(md, /Distinct speed levels \(within 8%\): 5 over 5 velocities/);
     assert.match(md, /windows below half the rate: 0 of/);
+    assert.match(md, /## Slow pan/);
+    assert.match(md, /AbsoluteMove every 1 s, 0.00022 units further/);
 
     const back = await restore(adapter, START, {wait: clock.wait, now: clock.now});
     assert.deepEqual({x: back.status.x, y: back.status.y, zoom: back.status.zoom}, START);
@@ -85,4 +99,26 @@ test('a camera with no position is refused before it moves', async () => {
     const {adapter} = fakeCamera('no-pos', {clock: clock.now});
     await assert.rejects(runMotionProbe(adapter, {wait: clock.wait, now: clock.now}), /no position/);
     assert.equal(adapter.calls.filter((c) => /Move/.test(c[0])).length, 0);
+});
+
+test('slow pan on a camera whose readback is quantised shows steps and holds', async () => {
+    const clock = virtualClock();
+    const {adapter: fake} = fakeCamera('honest', {clock: clock.now, start: START});
+    const q = 1 / 4500;
+    const adapter = Object.create(fake);
+    adapter.getStatus = async () => {
+        const s = await fake.getStatus();
+        return {...s, x: Math.round(s.x / q) * q};
+    };
+    const r = await runMotionProbe(adapter, {
+        only: new Set(['slow-abs']),
+        quick: true,
+        wait: clock.wait,
+        now: clock.now
+    });
+    const x = r.tests['slow-abs'].runs.find((run) => run.speed === 0.0005);
+    near(x.minStep, q, 1e-9, 'one quantum per change');
+    // 0.0005 units/s crosses a 1/4500 quantum every 444 ms.
+    near(x.meanHoldMs, 444, 60, 'hold between changes');
+    near(x.rate, 0.0005, 0.00005, 'rate through the quantisation');
 });
