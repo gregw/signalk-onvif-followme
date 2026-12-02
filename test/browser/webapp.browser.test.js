@@ -151,7 +151,7 @@ test('configure camera, live view, jog, zone, calibrate by waypoint', async () =
     await page.fill('#absForm [name=x]', '-0.5');
     await page.click('#absForm button[type=submit]');
     await page.locator('#status', {hasText: 'pan -0.500'}).waitFor();
-    await row.locator('text=Go to').click();
+    await row.locator('button', {hasText: /^Go$/}).click();
     await page.locator('#status', {hasText: 'pan 0.250'}).waitFor();
     assert.equal(await page.locator('#calForm [name=waypoint] option:checked').textContent(), 'Pile 7');
     await page.locator('#wpInfo', {hasText: 'bearing 090.0'}).waitFor();
@@ -191,6 +191,17 @@ test('configure camera, live view, jog, zone, calibrate by waypoint', async () =
     assert.equal(after.zoom, 0.6);
     assert.equal(after.x, before.x);
     assert.equal(after.y, before.y);
+
+    // Capture on the sample's row: selects its waypoint, then captures as Capture above.
+    await page.locator('#status', {hasText: 'IDLE'}).waitFor();
+    await page.locator('#calForm [name=waypoint]').selectOption({label: '(choose a waypoint)'});
+    const capBtns = await row.locator('td.actions button').allTextContents();
+    assert.deepEqual(capBtns.slice(0, 3), ['Go', 'Capture', 'Shift'], 'Capture between Go and Shift');
+    await row.locator('button', {hasText: 'Capture'}).click();
+    await page.locator('#calMsg', {hasText: 'Captured Pile 7: pan 0.123 tilt -0.068 zoom 0.600, replacing'}).waitFor();
+    assert.equal(await page.locator('#calForm [name=waypoint] option:checked').textContent(), 'Pile 7');
+    await page.locator('#samples tbody tr', {hasText: '0.123'}).waitFor();
+    assert.equal(await page.locator('#samples tbody tr').count(), 1, 'replaced, not added');
 
     // Reload: state persisted in the plugin.
     await page.reload();
@@ -295,7 +306,7 @@ test('capture without any zone goes to the camera set; fixed zone view; override
         assert.deepEqual(st.zones[0].mode.ptz, {x: -0.3, y: 0.2, zoom: 0});
         if (SHOT_DIR) await page.screenshot({path: path.join(SHOT_DIR, 'fixed.png'), fullPage: true});
 
-        // Mount moved: put the camera back on Pile 7's landmark, Shift all, then Undo.
+        // Mount moved: put the camera back on Pile 7's landmark, Shift, then Undo.
         const calId = st.cameras[0].calibrationId;
         const pile = (await (await fetch(`${fresh.api}/calibration/${calId}`)).json()).samples[0].ptz;
         await page.fill('#absForm [name=x]', String(pile.x + 0.02));
@@ -308,6 +319,11 @@ test('capture without any zone goes to the camera set; fixed zone view; override
         await page.locator('#samples tbody tr', {hasText: 'Pile 7'}).locator('button.shift').click();
         await page.locator('#calMsg', {hasText: 'Shifted 1 sample and 1 fixed view by pan 0.0200'}).waitFor();
         if (SHOT_DIR) await page.screenshot({path: path.join(SHOT_DIR, 'shift.png'), fullPage: true});
+        const over = await page.evaluate(() => {
+            const w = document.querySelector('#samplesWrap');
+            return w.scrollWidth - w.clientWidth;
+        });
+        assert.ok(over <= 0, `sample row fits the column at 1280 px: overflows by ${over}px`);
         st = await (await fetch(fresh.api + '/state')).json();
         near(st.zones[0].mode.ptz.x, -0.28, 1e-9, 'fixed view pan shifted');
         near(st.zones[0].mode.ptz.y, 0.19, 1e-9, 'fixed view tilt shifted');
