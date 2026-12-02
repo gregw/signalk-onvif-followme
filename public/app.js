@@ -1272,14 +1272,16 @@
     /**
      * Select the waypoint a sample was captured at, for easy recalibration: the same id if it
      * still exists, else one with the same name (samples are one per name). Else unchanged.
+     * @returns {string|null} the waypoint id selected
      */
     function selectSampleWaypoint(s) {
         const name = (s.name || '').trim();
         let id = s.waypointId && state.waypoints[s.waypointId] ? s.waypointId : null;
         if (!id && name) id = Object.keys(state.waypoints).find((k) => (state.waypoints[k].name || '').trim() === name);
-        if (!id) return;
+        if (!id) return null;
         $('#calForm').waypoint.value = id;
         updateWpInfo();
+        return id;
     }
 
     const SAMPLE_ROWS = 10;
@@ -1305,7 +1307,7 @@
         const ok = confirm(
             `Shift all samples and fixed views of this camera?\n\n` +
                 `Use this after the mount has moved: Go to ${s.name || 'the sample'}, jog the camera back onto ` +
-                `its landmark, then Shift all.`
+                `its landmark, then Shift.`
         );
         if (!ok) return;
         let r;
@@ -1378,7 +1380,7 @@
                 fmtN(s.ptz.zoom)
             ];
             for (const c of cells) tr.append(el('td', {textContent: c}));
-            const go = el('button', {type: 'button', textContent: 'Go to'});
+            const go = el('button', {type: 'button', textContent: 'Go', title: 'Go to this sample\u2019s view'});
             go.onclick = () => {
                 selectSampleWaypoint(s);
                 api('POST', `/calibration/${t.id}/${s.id}/goto`).catch(showError);
@@ -1389,14 +1391,25 @@
                 await api('DELETE', `/calibration/${t.id}/${s.id}`).catch(showError);
                 renderCalibration();
             };
+            // Capture again here: select the sample's waypoint, then the same as Capture above.
+            const cap = el('button', {
+                type: 'button',
+                textContent: 'Capture',
+                title: 'Store where the camera is looking now for this waypoint (as Capture above)'
+            });
+            cap.onclick = () => {
+                if (!selectSampleWaypoint(s))
+                    return msg('#calMsg', `No waypoint ${s.name || s.waypointId || ''} to capture.`, 'bad');
+                $('#calForm').requestSubmit();
+            };
             const shift = el('button', {
                 type: 'button',
-                textContent: 'Shift all',
+                textContent: 'Shift',
                 className: 'shift',
                 title: 'The camera mount has moved: with the camera back on this sample’s landmark, shift every sample and fixed view by the same offset'
             });
             shift.onclick = () => shiftAll(t, s);
-            tr.append(el('td', {className: 'actions'}, go, shift, del));
+            tr.append(el('td', {className: 'actions'}, go, cap, shift, del));
             tbody.append(tr);
         }
         fitSampleRows();

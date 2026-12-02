@@ -397,6 +397,12 @@ input.narrow {
     padding: 2px 7px;
     margin-right: 3px;
 }
+/* Four buttons per sample row: compact so the row fits the column on a desktop. */
+#samples td.actions button {
+    padding: 2px 4px;
+    margin-right: 2px;
+    font-size: 13px;
+}
 button.del {
     color: var(--bad);
 }
