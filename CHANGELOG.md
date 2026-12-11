@@ -2,7 +2,7 @@
 
 Notable changes to signalk-onvif-followme. Versions follow [semver](https://semver.org/); prereleases (`-dev.N`) are published under the npm `dev` tag.
 
-## Unreleased
+## 0.5.0 (2026-12-11)
 
 - Follow: a Velocity motion for distant zones. On the Phase 0 camera an AbsoluteMove cannot pan slower than about 0.3 deg/s and ignores target changes under about 0.1 degree, so paced follow on a boat several kilometres away panned in visible jumps. Velocity uses ContinuousMove at the boat's own rate where the camera can go that slowly, and otherwise holds, then pans at its slowest across an angular deadzone (default 0.05 degrees, shown in degrees in the zone's motion settings). Each command stops the camera by itself after 3 s, and the loop stops it when it leaves the zone.
 - Follow, velocity: a catch rate (default 0.15 deg/s). Slower than that, the camera no longer creeps at its slowest rate, which steps visibly: it moves at the catch rate to the deadzone ahead of the boat, holds while the boat crosses the frame, and repeats.
